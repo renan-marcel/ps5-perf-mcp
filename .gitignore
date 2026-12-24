@@ -1,0 +1,12 @@
+/target
+/payload/target
+/payload/sdk
+/payload/core
+/out
+/.cache
+*.elf
+*.o
+*.a
+Cargo.lock
+**/__pycache__
+.pytest_cache

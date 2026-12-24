@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ps5-perfd — PS5 Performance Telemetry</title>
+<style>
+:root{--bg:#070b14;--card:#0f172a;--line:#1e293b;--text:#f1f5f9;--muted:#94a3b8;--blue:#0070d1;--cyan:#00d4ff;--ok:#22c55e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,sans-serif;padding:18px}
+.wrap{max-width:880px;margin:0 auto;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.val{font-size:22px;font-weight:700;color:var(--cyan)}.lbl{font-size:12px;color:var(--muted)}
+pre{margin:0;background:#020617;padding:12px;border-radius:10px;overflow:auto;font-size:12px;color:#cbd5e1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h2 style="margin:0 0 6px">ps5-perfd · PS5 Performance &amp; Memory Telemetry</h2>
+    <div class="lbl">Native Rust MCP Streamable HTTP endpoint: <code>POST /mcp</code> (Authorization: Bearer &lt;PIN&gt; or X-PIN)</div>
+  </div>
+  <div class="grid">
+    <div class="card"><div class="val" id="df">--</div><div class="lbl">Direct RAM Free</div></div>
+    <div class="card"><div class="val" id="fa">--</div><div class="lbl">Flexible RAM Available</div></div>
+    <div class="card"><div class="val" id="tc">--</div><div class="lbl">CPU / SoC Temp</div></div>
+    <div class="card"><div class="val" id="pc">--</div><div class="lbl">Active Processes</div></div>
+  </div>
+  <div class="card"><pre id="raw">Loading live status...</pre></div>
+</div>
+<script>
+const mb=v=>(v/(1024*1024)).toFixed(1)+' MiB';
+async function tick(){
+  try{
+    const r=await fetch('/api/status');const j=await r.json();
+    document.getElementById('df').textContent=mb(j.direct.free_bytes);
+    document.getElementById('fa').textContent=mb(j.flexible.available_bytes);
+    document.getElementById('tc').textContent=(j.cpu_temp_c>=0?j.cpu_temp_c+'°C':'n/a')+' / '+(j.soc_temp_c>=0?j.soc_temp_c+'°C':'n/a');
+    document.getElementById('pc').textContent=String(j.process_count);
+    document.getElementById('raw').textContent=JSON.stringify(j,null,2);
+  }catch(e){document.getElementById('raw').textContent='Offline: '+e;}
+}
+tick();setInterval(tick,2500);
+</script>
+</body>
+</html>
