@@ -36,7 +36,8 @@ async function tick(){
     const r=await fetch('/api/status');const j=await r.json();
     document.getElementById('df').textContent=mb(j.direct.free_bytes);
     document.getElementById('fa').textContent=mb(j.flexible.available_bytes);
-    document.getElementById('tc').textContent=(j.cpu_temp_c>=0?j.cpu_temp_c+'°C':'n/a')+' / '+(j.soc_temp_c>=0?j.soc_temp_c+'°C':'n/a');
+    const fmtT=v=>(typeof v==='number'&&v>=0?v+'°C':'n/a');
+    document.getElementById('tc').textContent=fmtT(j.cpu_temp_c)+' / '+fmtT(j.soc_temp_c);
     document.getElementById('pc').textContent=String(j.process_count);
     document.getElementById('raw').textContent=JSON.stringify(j,null,2);
   }catch(e){document.getElementById('raw').textContent='Offline: '+e;}

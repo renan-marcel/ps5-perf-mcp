@@ -37,7 +37,7 @@ impl MockPerfHandler {
             flexible_configured: 1_000_000_000,
             flexible_available: 600_000_000,
             cpu_temp_c: 54,
-            soc_temp_c: 58,
+            soc_temp_c: if (self.tick & 1) == 1 { -1 } else { 58 },
             cpu_count: 16,
             process_count: 88,
         };
@@ -67,7 +67,7 @@ impl McpToolHandler for MockPerfHandler {
             "ps5_perf_snapshot" => {
                 let s = self.sample();
                 let mut buf = StackBuf::<512>::new();
-                s.write_json("FW13.60", &mut buf);
+                s.write_json("FW13.60", &mut buf).unwrap();
                 send_tool_text(writer, id_raw, buf.as_str(), false);
             }
             "ps5_perf_processes" => {

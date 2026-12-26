@@ -2,22 +2,31 @@
 //! diff calculator, and MCP tool schema catalog for `ps5-perf-mcp`.
 #![cfg_attr(not(feature = "std"), no_std)]
 
-use core::fmt::Write;
-use ps5_mcp_core::buf::StackBuf;
+use core::fmt::{self, Write};
+use ps5_mcp_core::buf::write_json_escaped;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_PORT: u16 = 9099;
 pub const HISTORY_CAP: usize = 64;
 
-pub const MCP_INSTRUCTIONS: &str = "Collect live performance and memory telemetry directly from a jailbroken PlayStation 5 via ps5-perfd (Rust no_std on ps5-mcp-core + PS5_PayloadSDK). Use ps5_perf_baseline_set before entering a scene or test, then ps5_perf_baseline_diff afterwards to detect direct/flexible RAM regressions or leaks. Five wrong PIN tries lock /mcp for 30 seconds.";
+pub const MCP_INSTRUCTIONS: &str = "Collect live performance and memory telemetry directly from a jailbroken PlayStation 5 via ps5-perfd (Rust no_std on ps5-mcp-core + PS5_PayloadSDK). Use ps5_perf_baseline_set before entering a scene or test, then ps5_perf_baseline_diff afterwards to detect direct/flexible RAM regressions or leaks. Unavailable temperature sensors are reported as JSON null. Five wrong PIN tries lock /mcp for 30 seconds.";
 
 pub const MCP_TOOLS_JSON: &str = r#"[
-{"name":"ps5_perf_snapshot","description":"Capture a live PS5 telemetry snapshot: direct/flexible RAM (bytes), CPU/SoC temperatures (C), uptime, process count, and CPU cores.","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}},
+{"name":"ps5_perf_snapshot","description":"Capture a live PS5 telemetry snapshot: firmware, direct/flexible RAM (bytes), CPU/SoC temperatures in C (null when sensor is unavailable), uptime, process count, and CPU cores.","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{}}},
 {"name":"ps5_perf_processes","description":"List top PS5 processes sorted by resident memory (RSS) with optional name filter and limit (1..32).","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":12,"minimum":1,"maximum":32},"search":{"type":"string","default":"","description":"Optional case-insensitive process name filter."}}}},
 {"name":"ps5_perf_baseline_set","description":"Record the current memory and temperature snapshot as the active baseline for leak/regression comparisons.","annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{"label":{"type":"string","default":"baseline","description":"Short label for this baseline (e.g. menu, level1)."}}}},
 {"name":"ps5_perf_baseline_diff","description":"Compare a fresh live telemetry snapshot against the saved baseline, reporting exact byte deltas and potential leak warnings.","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{"leak_threshold_mb":{"type":"integer","default":16,"minimum":1,"maximum":4096,"description":"Flag leak_warning=true if free direct or flexible memory dropped by at least this many MiB."}}}},
 {"name":"ps5_perf_history","description":"Return aggregated statistics (min/max/latest) and recent timestamps from the in-memory telemetry ring buffer (up to 64 samples).","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"inputSchema":{"type":"object","properties":{"limit":{"type":"integer","default":16,"minimum":1,"maximum":64}}}}
 ]"#;
+
+/// Write a temperature sensor reading as a JSON integer when `temp_c >= 0` or `null` when unavailable.
+pub fn write_nullable_temp_c<W: Write + ?Sized>(out: &mut W, temp_c: i32) -> fmt::Result {
+    if temp_c >= 0 {
+        write!(out, "{}", temp_c)
+    } else {
+        out.write_str("null")
+    }
+}
 
 /// Single point-in-time hardware telemetry sample.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -37,25 +46,29 @@ pub struct PerfSnapshot {
 }
 
 impl PerfSnapshot {
-    pub fn write_json<const N: usize>(&self, fw: &str, out: &mut StackBuf<N>) {
-        let _ = write!(
+    pub fn write_json<W: Write + ?Sized>(&self, fw: &str, out: &mut W) -> fmt::Result {
+        out.write_str("{\"ok\":true,\"version\":\"")?;
+        write_json_escaped(out, VERSION)?;
+        out.write_str("\",\"firmware\":\"")?;
+        write_json_escaped(out, fw)?;
+        write!(
             out,
-            "{{\"ok\":true,\"version\":\"{}\",\"firmware\":\"{}\",\"timestamp_ms\":{},\"uptime_sec\":{},\"cpu_count\":{},\"process_count\":{},\"cpu_temp_c\":{},\"soc_temp_c\":{},\"direct\":{{\"total_bytes\":{},\"free_bytes\":{},\"largest_bytes\":{},\"free_ranges\":{}}},\"flexible\":{{\"configured_bytes\":{},\"available_bytes\":{}}}}}",
-            VERSION,
-            fw,
-            self.timestamp_ms,
-            self.uptime_sec,
-            self.cpu_count,
-            self.process_count,
-            self.cpu_temp_c,
-            self.soc_temp_c,
+            "\",\"timestamp_ms\":{},\"uptime_sec\":{},\"cpu_count\":{},\"process_count\":{},\"cpu_temp_c\":",
+            self.timestamp_ms, self.uptime_sec, self.cpu_count, self.process_count
+        )?;
+        write_nullable_temp_c(out, self.cpu_temp_c)?;
+        out.write_str(",\"soc_temp_c\":")?;
+        write_nullable_temp_c(out, self.soc_temp_c)?;
+        write!(
+            out,
+            ",\"direct\":{{\"total_bytes\":{},\"free_bytes\":{},\"largest_bytes\":{},\"free_ranges\":{}}},\"flexible\":{{\"configured_bytes\":{},\"available_bytes\":{}}}}}",
             self.direct_total,
             self.direct_free,
             self.direct_largest,
             self.direct_ranges,
             self.flexible_configured,
             self.flexible_available,
-        );
+        )
     }
 }
 
@@ -184,11 +197,35 @@ impl PerfRing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ps5_mcp_core::buf::StackBuf;
     use ps5_mcp_core::json::JsonArrayIter;
 
     #[test]
     fn tools_catalog_has_five_valid_tools() {
         assert_eq!(JsonArrayIter::new(MCP_TOOLS_JSON).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn snapshot_serializes_unavailable_soc_temp_as_null_and_valid_temp_as_number() {
+        let mut buf = StackBuf::<512>::new();
+        let snap_unavail = PerfSnapshot {
+            cpu_temp_c: 45,
+            soc_temp_c: -1,
+            cpu_count: 16,
+            ..Default::default()
+        };
+        snap_unavail.write_json("FW13.60", &mut buf).unwrap();
+        assert!(buf.as_str().contains(r#""firmware":"FW13.60""#));
+        assert!(buf.as_str().contains(r#""cpu_temp_c":45,"soc_temp_c":null"#));
+
+        buf.clear();
+        let snap_both = PerfSnapshot {
+            cpu_temp_c: 45,
+            soc_temp_c: 52,
+            ..Default::default()
+        };
+        snap_both.write_json("FW14.42", &mut buf).unwrap();
+        assert!(buf.as_str().contains(r#""cpu_temp_c":45,"soc_temp_c":52"#));
     }
 
     #[test]

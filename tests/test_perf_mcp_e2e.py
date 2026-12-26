@@ -54,7 +54,13 @@ async def test_ps5_perf_mcp_e2e() -> None:
 
                     snap = json.loads((await s.call_tool("ps5_perf_snapshot", {})).content[0].text)
                     assert snap["ok"] is True
+                    assert snap["firmware"] == "FW13.60"
+                    assert snap["cpu_temp_c"] == 54
+                    assert snap["soc_temp_c"] is None
                     assert snap["direct"]["free_bytes"] > 0
+
+                    snap2 = json.loads((await s.call_tool("ps5_perf_snapshot", {})).content[0].text)
+                    assert snap2["soc_temp_c"] == 58
 
                     base = json.loads((await s.call_tool("ps5_perf_baseline_set", {"label": "menu"})).content[0].text)
                     assert base["label"] == "menu"
